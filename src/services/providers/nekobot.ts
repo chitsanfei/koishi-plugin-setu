@@ -1,14 +1,22 @@
 import { ApiProvider, SetuOptions, LoliconResponse } from "../../types/api";
 import { Context } from "koishi";
+import { DEFAULT_REQUEST_TIMEOUT } from "../../types/config";
 
 export class NekobotProvider implements ApiProvider {
   public readonly name = "nekobot";
+  private readonly timeout: number;
 
   constructor(
     private apiUrl: string,
     private defaultTag: string,
     private ctx: Context,
-  ) {}
+    timeout: number = DEFAULT_REQUEST_TIMEOUT,
+  ) {
+    this.timeout =
+      Number.isFinite(timeout) && timeout > 0
+        ? timeout
+        : DEFAULT_REQUEST_TIMEOUT;
+  }
 
   async getSetu(options: SetuOptions): Promise<LoliconResponse> {
     // Nekobot API 只支持 -t 参数，支持多标签（空格分隔）
@@ -20,7 +28,7 @@ export class NekobotProvider implements ApiProvider {
     const apiUrl = `${this.apiUrl}?type=${encodeURIComponent(tags)}`;
 
     try {
-      const data = await this.ctx.http.get(apiUrl);
+      const data = await this.ctx.http.get(apiUrl, { timeout: this.timeout });
 
       // Nekobot API 返回的数据结构：{ success: true, message: 'https://...' }
       if (!data.success || !data.message) {
@@ -57,6 +65,12 @@ export class NekobotProvider implements ApiProvider {
         ],
       };
     } catch (error) {
+      if ((error as any)?.code === "ETIMEDOUT") {
+        return {
+          error: `请求超时（${this.timeout}ms）`,
+          data: [],
+        };
+      }
       return {
         error: error instanceof Error ? error.message : "未知错误",
         data: [],

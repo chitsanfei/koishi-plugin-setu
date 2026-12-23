@@ -2,6 +2,8 @@ import { Schema } from "koishi";
 
 export type ApiProviderType = "lolicon" | "custom" | "nekobot";
 
+export const DEFAULT_REQUEST_TIMEOUT = 15000;
+
 export interface Config {
   // API 提供商
   provider: "lolicon" | "custom" | "nekobot";
@@ -9,6 +11,7 @@ export interface Config {
   // 通用参数
   common: {
     maxUsage: number;
+    requestTimeout?: number;
   };
 
   // Lolicon 专用参数
@@ -171,6 +174,10 @@ export const ConfigSchema = Schema.object({
       .default(10)
       .step(1)
       .description("单日个人使用次数限制"),
+    requestTimeout: Schema.number()
+      .default(DEFAULT_REQUEST_TIMEOUT)
+      .min(1)
+      .description("单次 API 请求超时时间（毫秒）"),
   }).description("通用参数"),
 
   // Lolicon 专用参数

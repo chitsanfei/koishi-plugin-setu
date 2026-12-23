@@ -107,13 +107,26 @@ export function apply(ctx: Context, config: ConfigInterface) {
         // 发送请求
         const response = await setuService.getSetu(queryOptions);
 
+        // 校验响应结构与图片地址，避免异常响应生成无效图片消息
+        const validData = Array.isArray(response?.data)
+          ? response.data.filter((item) => {
+              const url = item?.urls?.[size];
+              return typeof url === "string" && url.trim().length > 0;
+            })
+          : [];
+
         // 检查响应
-        if (!response.data || response.data.length === 0) {
+        if (validData.length === 0) {
           if (config.humor.longPicWarning) {
             return `<image url="${config.humor.longPicAddress}"/>`;
           }
+          const hasMalformedData =
+            Array.isArray(response?.data) && response.data.length > 0;
           return session.text(".error", [
-            response.error || "没有找到符合条件的图片",
+            response?.error ||
+              (hasMalformedData
+                ? "API 返回的图片数据无效"
+                : "没有找到符合条件的图片"),
           ]);
         }
 
@@ -122,9 +135,9 @@ export function apply(ctx: Context, config: ConfigInterface) {
 
         // 根据配置选择消息格式
         if (config.behavior.useFigure) {
-          return createFigureMessage(session, response.data, size);
+          return createFigureMessage(session, validData, size);
         } else {
-          return createImageMessage(response.data, size);
+          return createImageMessage(validData, size);
         }
       } catch (error: any) {
         logger.error("获取色图失败:", error);

@@ -1,6 +1,7 @@
 import { Context } from "koishi";
 import {
   Config,
+  DEFAULT_REQUEST_TIMEOUT,
   isLoliconConfig,
   isCustomConfig,
   isNekobotConfig,
@@ -22,11 +23,13 @@ export class SetuService {
   }
 
   private createProvider(config: Config): ApiProvider {
+    const timeout = config.common?.requestTimeout ?? DEFAULT_REQUEST_TIMEOUT;
     if (isLoliconConfig(config)) {
       return new LoliconProvider(
         config.lolicon.apiUrl,
         config.lolicon.allowR18,
         this.ctx,
+        timeout,
       );
     } else if (isCustomConfig(config)) {
       return new CustomProvider(config.custom.apiUrl);
@@ -35,6 +38,7 @@ export class SetuService {
         config.nekobot.apiUrl,
         config.nekobot.defaultTag,
         this.ctx,
+        timeout,
       );
     } else {
       throw new Error("未选择 API 提供商");
