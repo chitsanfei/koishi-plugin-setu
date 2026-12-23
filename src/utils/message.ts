@@ -1,5 +1,6 @@
 import { Dict, h, Session } from "koishi";
 import { SetuData } from "../types/api";
+import { normalizeImageUrl } from "./validation";
 
 export function createFigureMessage(
   session: Session,
@@ -14,19 +15,20 @@ export function createFigureMessage(
   const result = h("figure");
 
   for (const data of setuData) {
+    const url = normalizeImageUrl(data?.urls?.[size]);
+    if (!url) continue;
     result.children.push(h("message", attrs, String(data.pid)));
-    result.children.push(h("image", { url: data.urls[size] }));
+    result.children.push(h("image", { url }));
   }
 
   return result;
 }
 
-export function createImageMessage(setuData: SetuData[], size: string): string {
-  let reply = "";
-  for (const data of setuData) {
-    reply += `<image url="${data.urls[size]}"/>`;
-  }
-  return reply;
+export function createImageMessage(setuData: SetuData[], size: string) {
+  return setuData
+    .map((data) => normalizeImageUrl(data?.urls?.[size]))
+    .filter((url): url is string => Boolean(url))
+    .map((url) => h("image", { url }));
 }
 
 export function formatSetuInfo(data: SetuData): string {

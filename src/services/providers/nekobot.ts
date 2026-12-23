@@ -1,14 +1,23 @@
 import { ApiProvider, SetuOptions, LoliconResponse } from "../../types/api";
 import { Context } from "koishi";
+import { DEFAULT_REQUEST_TIMEOUT } from "../../types/config";
+import { normalizeImageUrl } from "../../utils/validation";
 
 export class NekobotProvider implements ApiProvider {
   public readonly name = "nekobot";
+  private readonly timeout: number;
 
   constructor(
     private apiUrl: string,
     private defaultTag: string,
     private ctx: Context,
-  ) {}
+    timeout: number = DEFAULT_REQUEST_TIMEOUT,
+  ) {
+    this.timeout =
+      Number.isFinite(timeout) && timeout > 0
+        ? timeout
+        : DEFAULT_REQUEST_TIMEOUT;
+  }
 
   async getSetu(options: SetuOptions): Promise<LoliconResponse> {
     // Nekobot API 只支持 -t 参数，支持多标签（空格分隔）
@@ -20,12 +29,26 @@ export class NekobotProvider implements ApiProvider {
     const apiUrl = `${this.apiUrl}?type=${encodeURIComponent(tags)}`;
 
     try {
-      const data = await this.ctx.http.get(apiUrl);
+      const data = await this.ctx.http.get(apiUrl, { timeout: this.timeout });
 
       // Nekobot API 返回的数据结构：{ success: true, message: 'https://...' }
-      if (!data.success || !data.message) {
+      if (
+        !data ||
+        typeof data !== "object" ||
+        data.success !== true ||
+        typeof data.message !== "string" ||
+        !data.message.trim()
+      ) {
         return {
           error: "获取图片失败：API 返回数据异常",
+          data: [],
+        };
+      }
+
+      const imageUrl = normalizeImageUrl(data.message);
+      if (!imageUrl) {
+        return {
+          error: "获取图片失败：API 返回的图片地址无效",
           data: [],
         };
       }
@@ -38,7 +61,7 @@ export class NekobotProvider implements ApiProvider {
             uid: 0,
             title: "",
             author: "",
-            url: data.message,
+            url: imageUrl,
             r18: false,
             width: 0,
             height: 0,
@@ -47,16 +70,22 @@ export class NekobotProvider implements ApiProvider {
             aiType: 0,
             uploadDate: 0,
             urls: {
-              original: data.message,
-              regular: data.message,
-              small: data.message,
-              thumb: data.message,
-              mini: data.message,
+              original: imageUrl,
+              regular: imageUrl,
+              small: imageUrl,
+              thumb: imageUrl,
+              mini: imageUrl,
             },
           },
         ],
       };
     } catch (error) {
+      if ((error as any)?.code === "ETIMEDOUT") {
+        return {
+          error: `请求超时（${this.timeout}ms）`,
+          data: [],
+        };
+      }
       return {
         error: error instanceof Error ? error.message : "未知错误",
         data: [],
