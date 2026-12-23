@@ -17,3 +17,28 @@ export function validateR18Value(
   if (!allowR18) return 0;
   return r18 || 0;
 }
+
+export interface R18OptionResult {
+  enabled: boolean;
+  error?: undefined;
+}
+
+export interface InvalidR18OptionResult {
+  enabled?: undefined;
+  error: string;
+}
+
+export function parseR18Option(
+  value: unknown,
+): R18OptionResult | InvalidR18OptionResult {
+  if (value === undefined || value === "0" || value === 0 || value === false) {
+    return { enabled: false };
+  }
+  if (value === "1" || value === 1) {
+    return { enabled: true };
+  }
+  return {
+    error:
+      "参数 -r/--r18 仅支持 0（关闭）或 1（开启），请使用 setu -r 0 或 setu -r 1",
+  };
+}

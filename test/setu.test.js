@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { apply } = require("../lib/index.js");
+const { App } = require("koishi");
+const { apply, name, Config } = require("../lib/index.js");
 const { LoliconProvider } = require("../lib/services/providers/lolicon.js");
 
 const MOCK_URLS = {
@@ -40,43 +41,28 @@ function createConfig(overrides = {}) {
   };
 }
 
-function setup(config, response) {
-  const optionDefs = {};
-  let action;
-  const httpCalls = [];
+function createHarness(config) {
+  const app = new App();
+  const calls = [];
   const sent = [];
   const defaultResponse = {
     data: [{ pid: 42, urls: MOCK_URLS }],
   };
 
-  const ctx = {
-    logger: () => ({ warn() {}, info() {}, error() {} }),
-    i18n: { define() {} },
-    command() {
-      return {
-        option(name, syntax, definition = {}) {
-          optionDefs[name] = { syntax, ...definition };
-          return this;
-        },
-        action(handler) {
-          action = handler;
-          return this;
-        },
-      };
+  app.http = {
+    async post(url, data) {
+      calls.push({ method: "POST", url, data });
+      return defaultResponse;
     },
-    http: {
-      async post(url, data) {
-        httpCalls.push({ method: "POST", url, data });
-        return response || defaultResponse;
-      },
-      async get(url) {
-        httpCalls.push({ method: "GET", url });
-        return response || defaultResponse;
-      },
+    async get(url) {
+      calls.push({ method: "GET", url });
+      return { success: true, message: "mock://neko" };
     },
   };
 
-  apply(ctx, config);
+  app.plugin({ name, apply, Config }, config);
+  const command = app.$commander.get("setu");
+  assert.ok(command, "setu 指令应已注册");
 
   const session = {
     userId: "tester",
@@ -90,78 +76,117 @@ function setup(config, response) {
     },
   };
 
-  function defaultOptions(overrides = {}) {
-    const options = {};
-    for (const [name, definition] of Object.entries(optionDefs)) {
-      if ("fallback" in definition) options[name] = definition.fallback;
-    }
-    return { ...options, ...overrides };
+  async function run(input) {
+    const parsed = command.parse(input);
+    parsed.session = session;
+    const result = parsed.error ? parsed.error : await command.execute(parsed);
+    return { parsed, result };
   }
 
-  return {
-    action,
-    optionDefs,
-    httpCalls,
-    sent,
-    session,
-    defaultOptions,
-  };
+  return { app, calls, sent, command, session, run };
 }
 
-test("开启 allowR18 后，未传入 -r 仍默认请求普通内容", async () => {
-  const config = createConfig({ lolicon: { allowR18: true } });
-  const env = setup(config);
+test("真实 Koishi 解析器：allowR18=true 时 setu -r 0 明确关闭，不请求 R18", async () => {
+  const env = createHarness(createConfig({ lolicon: { allowR18: true } }));
 
-  assert.equal(env.optionDefs.r18.fallback, false);
+  const { parsed, result } = await env.run("setu -r 0");
 
-  const result = await env.action({
-    session: env.session,
-    options: env.defaultOptions(),
-  });
-
-  assert.equal(env.httpCalls.length, 1);
-  assert.equal(env.httpCalls[0].data.r18, 0);
+  assert.equal(parsed.error, "");
+  assert.equal(parsed.options.r18, "0");
+  assert.equal(env.calls.length, 1);
+  assert.equal(env.calls[0].data.r18, 0);
   assert.equal(result, '<image url="mock://regular"/>');
+  env.app.stop();
 });
 
-test("开启 allowR18 后，显式传入 -r 才请求 R18 内容", async () => {
-  const config = createConfig({ lolicon: { allowR18: true } });
-  const env = setup(config);
+test("真实 Koishi 解析器：未传入 -r 时默认请求普通内容", async () => {
+  const env = createHarness(createConfig({ lolicon: { allowR18: true } }));
 
-  const result = await env.action({
-    session: env.session,
-    options: env.defaultOptions({ r18: true }),
-  });
+  const { parsed, result } = await env.run("setu");
 
-  assert.equal(env.httpCalls.length, 1);
-  assert.equal(env.httpCalls[0].data.r18, 1);
+  assert.equal(parsed.error, "");
+  assert.equal(parsed.options.r18, undefined);
+  assert.equal(env.calls.length, 1);
+  assert.equal(env.calls[0].data.r18, 0);
   assert.equal(result, '<image url="mock://regular"/>');
+  env.app.stop();
 });
 
-test("关闭 allowR18 时，显式传入 -r 会被拒绝且不发起请求", async () => {
-  const config = createConfig({ lolicon: { allowR18: false } });
-  const env = setup(config);
+test("真实 Koishi 解析器：allowR18=true 时 setu -r 1 才请求 R18", async () => {
+  const env = createHarness(createConfig({ lolicon: { allowR18: true } }));
 
-  const result = await env.action({
-    session: env.session,
-    options: env.defaultOptions({ r18: true }),
-  });
+  const { parsed, result } = await env.run("setu -r 1");
 
-  assert.equal(env.httpCalls.length, 0);
+  assert.equal(parsed.error, "");
+  assert.equal(parsed.options.r18, "1");
+  assert.equal(env.calls.length, 1);
+  assert.equal(env.calls[0].data.r18, 1);
+  assert.equal(result, '<image url="mock://regular"/>');
+  env.app.stop();
+});
+
+test("真实 Koishi 解析器：allowR18=false 时 setu -r 1 被拒绝且不发请求", async () => {
+  const env = createHarness(createConfig({ lolicon: { allowR18: false } }));
+
+  const { result } = await env.run("setu -r 1");
+
+  assert.equal(env.calls.length, 0);
   assert.match(result, /未开启 R18 内容功能/);
+  env.app.stop();
 });
 
-test("Nekobot 显式传入 -r 仍按不支持参数拒绝", async () => {
-  const config = createConfig({ provider: "nekobot" });
-  const env = setup(config);
+test("真实 Koishi 解析器：allowR18=false 时 setu -r 0 仍可正常获取普通内容", async () => {
+  const env = createHarness(createConfig({ lolicon: { allowR18: false } }));
 
-  const result = await env.action({
-    session: env.session,
-    options: env.defaultOptions({ r18: true }),
-  });
+  const { parsed, result } = await env.run("setu -r 0");
 
-  assert.equal(env.httpCalls.length, 0);
+  assert.equal(parsed.options.r18, "0");
+  assert.equal(env.calls.length, 1);
+  assert.equal(env.calls[0].data.r18, 0);
+  assert.equal(result, '<image url="mock://regular"/>');
+  env.app.stop();
+});
+
+test("真实 Koishi 解析器：缺值或非法 -r 参数安全拒绝且不发请求", async () => {
+  const env = createHarness(createConfig({ lolicon: { allowR18: true } }));
+  const invalidInputs = [
+    "setu -r",
+    "setu -r maybe",
+    "setu -r 2",
+    "setu -r0",
+    "setu -r true",
+    "setu -r false",
+  ];
+
+  for (const input of invalidInputs) {
+    const { result } = await env.run(input);
+    assert.match(result, /仅支持 0（关闭）或 1（开启）/, input);
+  }
+
+  assert.equal(env.calls.length, 0);
+  env.app.stop();
+});
+
+test("真实 Koishi 解析器：--no-r18 明确关闭，不请求 R18", async () => {
+  const env = createHarness(createConfig({ lolicon: { allowR18: true } }));
+
+  const { parsed, result } = await env.run("setu --no-r18");
+
+  assert.equal(parsed.options.r18, false);
+  assert.equal(env.calls.length, 1);
+  assert.equal(env.calls[0].data.r18, 0);
+  assert.equal(result, '<image url="mock://regular"/>');
+  env.app.stop();
+});
+
+test("真实 Koishi 解析器：Nekobot 显式传入 -r 仍按不支持参数拒绝", async () => {
+  const env = createHarness(createConfig({ provider: "nekobot" }));
+
+  const { result } = await env.run("setu -r 0");
+
+  assert.equal(env.calls.length, 0);
   assert.match(result, /-r\/--r18/);
+  env.app.stop();
 });
 
 test("LoliconProvider 在未允许 R18 时保持边界校验", async () => {

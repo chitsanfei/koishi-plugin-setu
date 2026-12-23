@@ -8,7 +8,7 @@ import {
 } from "./types/config";
 import { SetuService } from "./services";
 import { createFigureMessage, createImageMessage } from "./utils";
-import { validatePicSize, validateReplyNumber } from "./utils";
+import { parseR18Option, validatePicSize, validateReplyNumber } from "./utils";
 
 export const name = "setu";
 
@@ -24,7 +24,7 @@ export function apply(ctx: Context, config: ConfigInterface) {
     "commands.setu.options.author": "指定作者 uid 的作品",
     "commands.setu.options.excludeAI": "排除 AI 作品",
     "commands.setu.options.r18":
-      "检索 R18 作品，必须启用功能才能使用，参数为0或者1",
+      "检索 R18 作品，仅支持 0（关闭）或 1（开启），且必须先在配置中启用 R18 功能",
     "commands.setu.messages.relax": "别急，正在给你找一个瑟图！",
     "commands.setu.messages.error": "加载错误：{0}",
   });
@@ -37,10 +37,8 @@ export function apply(ctx: Context, config: ConfigInterface) {
         ? config.lolicon.defaultPicSize
         : "regular",
     })
-    .option("r18", "-r", {
-      // 仅在用户显式传入 -r 时请求 R18；allowR18 只控制该参数是否可用
-      fallback: false,
-    })
+    // 必须显式提供 0/1；缺值或非法值由 parseR18Option 安全拒绝
+    .option("r18", "-r <string>")
     .option("tags", "-t <string>")
     .option("author", "-a <number>")
     .option("excludeAI", "-A", { fallback: true })
@@ -70,7 +68,7 @@ export function apply(ctx: Context, config: ConfigInterface) {
           _tags: options.tags !== undefined, // tags 没有 fallback，所以只要有值就是用户输入
           _author: options.author !== undefined,
           _size: options.size !== defaultPicSize,
-          _r18: options.r18 === true,
+          _r18: options.r18 !== undefined,
           _excludeAI: options.excludeAI !== true,
         };
 
@@ -87,7 +85,11 @@ export function apply(ctx: Context, config: ConfigInterface) {
         const num = validateReplyNumber(config.behavior.replyNumber)
           ? config.behavior.replyNumber
           : 1;
-        const r18 = options.r18 === true ? 1 : 0;
+        const r18Option = parseR18Option(options.r18);
+        if (r18Option.error) {
+          return session.text(".error", [r18Option.error]);
+        }
+        const r18 = r18Option.enabled ? 1 : 0;
 
         // 处理标签（空格分隔）
         const tags = options.tags ? options.tags.split(" ") : [];
