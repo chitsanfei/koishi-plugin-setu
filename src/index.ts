@@ -38,7 +38,8 @@ export function apply(ctx: Context, config: ConfigInterface) {
         : "regular",
     })
     .option("r18", "-r", {
-      fallback: isLoliconConfig(config) ? config.lolicon.allowR18 : false,
+      // 仅在用户显式传入 -r 时请求 R18；allowR18 只控制该参数是否可用
+      fallback: false,
     })
     .option("tags", "-t <string>")
     .option("author", "-a <number>")
@@ -64,17 +65,12 @@ export function apply(ctx: Context, config: ConfigInterface) {
           ? config.lolicon.defaultPicSize
           : "regular";
 
-        // 获取 R18 允许状态（与 fallback 保持一致）
-        const allowR18 = isLoliconConfig(config)
-          ? config.lolicon.allowR18
-          : false;
-
         // 标记用户输入的参数（如果值不等于 fallback，说明是用户输入的）
         const userInput = {
           _tags: options.tags !== undefined, // tags 没有 fallback，所以只要有值就是用户输入
           _author: options.author !== undefined,
           _size: options.size !== defaultPicSize,
-          _r18: options.r18 !== allowR18,
+          _r18: options.r18 === true,
           _excludeAI: options.excludeAI !== true,
         };
 

@@ -31,7 +31,7 @@
     "dev": "koishi dev",
     "build": "tsc",
     "start": "koishi start",
-    "test": "echo \"No tests yet\"",
+    "test": "npm run build && node --test",
     "pre-commit": "lint-staged",
     "format": "prettier --write \"**/*.{ts,js,json,md,yml,yaml}\"",
     "lint": "prettier --check \"**/*.{ts,js,json,md,yml,yaml}\""
