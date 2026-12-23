@@ -8,7 +8,12 @@ import {
 } from "./types/config";
 import { SetuService } from "./services";
 import { createFigureMessage, createImageMessage } from "./utils";
-import { parseR18Option, validatePicSize, validateReplyNumber } from "./utils";
+import {
+  normalizeImageUrl,
+  parseR18Option,
+  validatePicSize,
+  validateReplyNumber,
+} from "./utils";
 
 export const name = "setu";
 
@@ -107,26 +112,40 @@ export function apply(ctx: Context, config: ConfigInterface) {
         // 发送请求
         const response = await setuService.getSetu(queryOptions);
 
-        // 校验响应结构与图片地址，避免异常响应生成无效图片消息
+        // 校验响应结构、图片地址与 R18 安全边界
+        const r18Allowed = isLoliconConfig(config) && config.lolicon.allowR18;
+        let rejectedR18 = false;
         const validData = Array.isArray(response?.data)
           ? response.data.filter((item) => {
-              const url = item?.urls?.[size];
-              return typeof url === "string" && url.trim().length > 0;
+              const url = normalizeImageUrl(item?.urls?.[size]);
+              if (!url) return false;
+              if (item?.r18) {
+                if (!r18Allowed || r18 !== 1) {
+                  rejectedR18 = true;
+                  return false;
+                }
+              }
+              return true;
             })
           : [];
 
         // 检查响应
         if (validData.length === 0) {
+          if (rejectedR18) {
+            logger.warn("API 返回了未授权的 R18 内容，已拒绝输出");
+          }
           if (config.humor.longPicWarning) {
             return `<image url="${config.humor.longPicAddress}"/>`;
           }
           const hasMalformedData =
             Array.isArray(response?.data) && response.data.length > 0;
           return session.text(".error", [
-            response?.error ||
-              (hasMalformedData
-                ? "API 返回的图片数据无效"
-                : "没有找到符合条件的图片"),
+            rejectedR18
+              ? "API 返回了未授权的 R18 内容，已拒绝"
+              : response?.error ||
+                (hasMalformedData
+                  ? "API 返回的图片数据无效"
+                  : "没有找到符合条件的图片"),
           ]);
         }
 

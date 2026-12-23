@@ -1,16 +1,18 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { App } = require("koishi");
+const { App, h } = require("koishi");
 const { apply, name, Config } = require("../lib/index.js");
 const { LoliconProvider } = require("../lib/services/providers/lolicon.js");
 
 const MOCK_URLS = {
-  original: "mock://original",
-  regular: "mock://regular",
-  small: "mock://small",
-  thumb: "mock://thumb",
-  mini: "mock://mini",
+  original: "https://mock.invalid/original.png",
+  regular: "https://mock.invalid/regular.png",
+  small: "https://mock.invalid/small.png",
+  thumb: "https://mock.invalid/thumb.png",
+  mini: "https://mock.invalid/mini.png",
 };
+
+const render = (fragment) => h.normalize(fragment).join("");
 
 function createConfig(overrides = {}) {
   const base = {
@@ -95,7 +97,10 @@ test("真实 Koishi 解析器：allowR18=true 时 setu -r 0 明确关闭，不�
   assert.equal(parsed.options.r18, "0");
   assert.equal(env.calls.length, 1);
   assert.equal(env.calls[0].data.r18, 0);
-  assert.equal(result, '<image url="mock://regular"/>');
+  assert.equal(
+    render(result),
+    '<image url="https://mock.invalid/regular.png"/>',
+  );
   env.app.stop();
 });
 
@@ -108,7 +113,10 @@ test("真实 Koishi 解析器：未传入 -r 时默认请求普通内容", async
   assert.equal(parsed.options.r18, undefined);
   assert.equal(env.calls.length, 1);
   assert.equal(env.calls[0].data.r18, 0);
-  assert.equal(result, '<image url="mock://regular"/>');
+  assert.equal(
+    render(result),
+    '<image url="https://mock.invalid/regular.png"/>',
+  );
   env.app.stop();
 });
 
@@ -121,7 +129,10 @@ test("真实 Koishi 解析器：allowR18=true 时 setu -r 1 才请求 R18", asyn
   assert.equal(parsed.options.r18, "1");
   assert.equal(env.calls.length, 1);
   assert.equal(env.calls[0].data.r18, 1);
-  assert.equal(result, '<image url="mock://regular"/>');
+  assert.equal(
+    render(result),
+    '<image url="https://mock.invalid/regular.png"/>',
+  );
   env.app.stop();
 });
 
@@ -143,7 +154,10 @@ test("真实 Koishi 解析器：allowR18=false 时 setu -r 0 仍可正常获取�
   assert.equal(parsed.options.r18, "0");
   assert.equal(env.calls.length, 1);
   assert.equal(env.calls[0].data.r18, 0);
-  assert.equal(result, '<image url="mock://regular"/>');
+  assert.equal(
+    render(result),
+    '<image url="https://mock.invalid/regular.png"/>',
+  );
   env.app.stop();
 });
 
@@ -175,7 +189,10 @@ test("真实 Koishi 解析器：--no-r18 明确关闭，不请求 R18", async ()
   assert.equal(parsed.options.r18, false);
   assert.equal(env.calls.length, 1);
   assert.equal(env.calls[0].data.r18, 0);
-  assert.equal(result, '<image url="mock://regular"/>');
+  assert.equal(
+    render(result),
+    '<image url="https://mock.invalid/regular.png"/>',
+  );
   env.app.stop();
 });
 

@@ -1,17 +1,19 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("node:http");
-const { App, HTTP } = require("koishi");
+const { App, HTTP, h } = require("koishi");
 const { apply, name, Config } = require("../lib/index.js");
 
 const items = (n = 1) =>
   Array.from({ length: n }, (_, i) => ({
     pid: i + 1,
     urls: {
-      regular: `mock://img-${i + 1}`,
-      small: `mock://img-${i + 1}-s`,
+      regular: `https://mock.invalid/img-${i + 1}.png`,
+      small: `https://mock.invalid/img-${i + 1}-s.png`,
     },
   }));
+
+const render = (fragment) => h.normalize(fragment).join("");
 
 const requests = [];
 const hangingResponses = [];
@@ -48,14 +50,80 @@ const routes = {
   "/slow": (req, res) =>
     setTimeout(() => sendJson(res, { error: "", data: items(1) }), 100),
   "/hang": (req, res) => hangingResponses.push(res),
+  "/inject-url": (req, res) =>
+    sendJson(res, {
+      error: "",
+      data: [
+        {
+          pid: 1,
+          urls: {
+            regular:
+              'https://mock.invalid/a.png"/><image url="https://evil.invalid/x.png',
+          },
+        },
+      ],
+    }),
+  "/multi-valid": (req, res) => sendJson(res, { error: "", data: items(3) }),
+  "/r18-only": (req, res) =>
+    sendJson(res, {
+      error: "",
+      data: [
+        {
+          pid: 9,
+          r18: true,
+          urls: { regular: "https://mock.invalid/r18.png" },
+        },
+      ],
+    }),
+  "/r18-mixed": (req, res) =>
+    sendJson(res, {
+      error: "",
+      data: [
+        items(1)[0],
+        {
+          pid: 9,
+          r18: true,
+          urls: { regular: "https://mock.invalid/r18.png" },
+        },
+      ],
+    }),
   "/neko": (req, res) =>
-    sendJson(res, { success: true, message: "mock://neko" }),
+    sendJson(res, {
+      success: true,
+      message: "https://mock.invalid/neko.png",
+    }),
+  "/neko-string-false": (req, res) =>
+    sendJson(res, {
+      success: "false",
+      message: "https://mock.invalid/neko.png",
+    }),
+  "/neko-null": (req, res) => {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end("null");
+  },
+  "/neko-message-null": (req, res) =>
+    sendJson(res, { success: true, message: null }),
+  "/neko-bad-url": (req, res) =>
+    sendJson(res, { success: true, message: "javascript:alert(1)" }),
   "/neko500": (req, res) => {
     res.writeHead(500, { "Content-Type": "text/plain" });
     res.end("boom");
   },
   "/neko-hang": (req, res) => hangingResponses.push(res),
 };
+
+const badImageUrls = {
+  "/url-javascript": "javascript:alert(1)",
+  "/url-data": "data:image/png;base64,AAAA",
+  "/url-file": "file:///etc/passwd",
+  "/url-protocol-relative": "//evil.invalid/x.png",
+  "/url-not-a-url": "not a url",
+  "/url-mock-scheme": "mock://img-1",
+};
+for (const [path, url] of Object.entries(badImageUrls)) {
+  routes[path] = (req, res) =>
+    sendJson(res, { error: "", data: [{ pid: 1, urls: { regular: url } }] });
+}
 
 const server = http.createServer((req, res) => {
   const chunks = [];
@@ -168,7 +236,7 @@ test("真实 Koishi + 本地模拟 HTTP：正常响应返回图片并带上查�
   const { result } = await env.run("setu");
   await env.app.stop();
 
-  assert.equal(result, '<image url="mock://img-1"/>');
+  assert.equal(render(result), '<image url="https://mock.invalid/img-1.png"/>');
   assert.equal(requests.length, 1);
   assert.equal(requests[0].method, "POST");
   assert.equal(requests[0].path, "/ok");
@@ -241,7 +309,10 @@ test("Nekobot 正常响应与超时异常处理", async () => {
     const env = createHarness(createConfig({ provider: "nekobot" }));
     const { result } = await env.run("setu");
     await env.app.stop();
-    assert.equal(result, '<image url="mock://neko"/>');
+    assert.equal(
+      render(result),
+      '<image url="https://mock.invalid/neko.png"/>',
+    );
     assert.equal(requests[0].method, "GET");
     assert.equal(requests[0].search, "?type=neko");
   }
@@ -285,7 +356,164 @@ test("并发性能：12 个真实指令并发访问 100ms 延迟接口全部成�
   await env.app.stop();
 
   assert.equal(results.length, 12);
-  assert.ok(results.every((r) => r.result === '<image url="mock://img-1"/>'));
+  assert.ok(
+    results.every(
+      (r) =>
+        render(r.result) === '<image url="https://mock.invalid/img-1.png"/>',
+    ),
+  );
   assert.equal(requests.length, 12);
   assert.ok(totalMs < 700, `并发总耗时异常（串行约 1200ms）: ${totalMs}`);
+});
+
+test("恶意图片地址不会注入额外消息元素，输出单个结构化 image 元素", async () => {
+  requests.length = 0;
+  const env = createHarness(
+    createConfig({ lolicon: { apiUrl: `${baseUrl}/inject-url` } }),
+  );
+  const { result } = await env.run("setu");
+  await env.app.stop();
+
+  const elements = h.normalize(result);
+  assert.equal(elements.length, 1);
+  assert.equal(elements[0].type, "image");
+  const serialized = elements.join("");
+  assert.equal((serialized.match(/<image/g) || []).length, 1);
+  assert.ok(!serialized.includes('"/><image'));
+  const safeUrl = elements[0].attrs.url;
+  assert.ok(!safeUrl.includes('"'));
+  assert.equal(new URL(safeUrl).protocol, "https:");
+  assert.equal(new URL(safeUrl).hostname, "mock.invalid");
+});
+
+test("多张合法图片输出对应数量的结构化 image 元素", async () => {
+  requests.length = 0;
+  const env = createHarness(
+    createConfig({
+      lolicon: { apiUrl: `${baseUrl}/multi-valid` },
+    }),
+  );
+  const { result } = await env.run("setu");
+  await env.app.stop();
+
+  const elements = h.normalize(result);
+  assert.equal(elements.length, 3);
+  assert.ok(elements.every((el) => el.type === "image"));
+  assert.equal(
+    render(result),
+    '<image url="https://mock.invalid/img-1.png"/><image url="https://mock.invalid/img-2.png"/><image url="https://mock.invalid/img-3.png"/>',
+  );
+});
+
+test("非 HTTP(S) 或非法图片地址被拒绝，不输出图片元素", async () => {
+  requests.length = 0;
+  const paths = Object.keys(badImageUrls);
+  for (const path of paths) {
+    const env = createHarness(
+      createConfig({ lolicon: { apiUrl: `${baseUrl}${path}` } }),
+    );
+    const { result } = await env.run("setu");
+    await env.app.stop();
+    assert.equal(typeof result, "string", path);
+    assert.doesNotMatch(result, /<image/, path);
+    assert.doesNotMatch(result, /Cannot read properties/, path);
+    assert.match(result, /没有找到符合条件的图片|API 返回的图片数据无效/, path);
+  }
+  assert.equal(requests.length, paths.length);
+});
+
+test("r18=0 时 API 误返回 r18=true 数据被拒绝，不输出图片", async () => {
+  requests.length = 0;
+  {
+    const env = createHarness(
+      createConfig({
+        lolicon: { allowR18: true, apiUrl: `${baseUrl}/r18-only` },
+      }),
+    );
+    const { result } = await env.run("setu");
+    await env.app.stop();
+    assert.equal(typeof result, "string");
+    assert.match(result, /未授权的 R18 内容/);
+    assert.doesNotMatch(result, /<image|r18\.png/);
+  }
+  {
+    const env = createHarness(
+      createConfig({
+        lolicon: { allowR18: true, apiUrl: `${baseUrl}/r18-mixed` },
+      }),
+    );
+    const { result } = await env.run("setu -r 0");
+    await env.app.stop();
+    assert.equal(
+      render(result),
+      '<image url="https://mock.invalid/img-1.png"/>',
+    );
+    assert.doesNotMatch(render(result), /r18\.png/);
+  }
+  {
+    const env = createHarness(
+      createConfig({
+        lolicon: { allowR18: false, apiUrl: `${baseUrl}/r18-only` },
+      }),
+    );
+    const { result } = await env.run("setu -r 0");
+    await env.app.stop();
+    assert.equal(typeof result, "string");
+    assert.match(result, /未授权的 R18 内容/);
+    assert.doesNotMatch(result, /<image|r18\.png/);
+  }
+  {
+    const env = createHarness(
+      createConfig({
+        lolicon: { allowR18: true, apiUrl: `${baseUrl}/r18-only` },
+      }),
+    );
+    const { result } = await env.run("setu -r 1");
+    await env.app.stop();
+    assert.equal(render(result), '<image url="https://mock.invalid/r18.png"/>');
+  }
+});
+
+test("Nekobot success 为字符串 false 时不得视为成功", async () => {
+  requests.length = 0;
+  const env = createHarness(
+    createConfig({
+      provider: "nekobot",
+      nekobot: { apiUrl: `${baseUrl}/neko-string-false` },
+    }),
+  );
+  const { result } = await env.run("setu");
+  await env.app.stop();
+
+  assert.equal(typeof result, "string");
+  assert.match(result, /API 返回数据异常/);
+  assert.doesNotMatch(result, /<image|neko\.png/);
+  assert.equal(requests.length, 1);
+});
+
+test("Nekobot 返回 null、message 为空或非法地址时不泄露 JS 异常", async () => {
+  requests.length = 0;
+  const cases = [
+    ["/neko-null", /API 返回数据异常/],
+    ["/neko-message-null", /API 返回数据异常/],
+    ["/neko-bad-url", /图片地址无效/],
+  ];
+  for (const [path, expected] of cases) {
+    const env = createHarness(
+      createConfig({
+        provider: "nekobot",
+        nekobot: { apiUrl: `${baseUrl}${path}` },
+      }),
+    );
+    const { result } = await env.run("setu");
+    await env.app.stop();
+    assert.equal(typeof result, "string", path);
+    assert.match(result, expected, path);
+    assert.doesNotMatch(
+      result,
+      /<image|Cannot read properties|TypeError/,
+      path,
+    );
+  }
+  assert.equal(requests.length, cases.length);
 });

@@ -42,3 +42,19 @@ export function parseR18Option(
       "参数 -r/--r18 仅支持 0（关闭）或 1（开启），请使用 setu -r 0 或 setu -r 1",
   };
 }
+
+export function normalizeImageUrl(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+    if (!parsed.hostname) return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
